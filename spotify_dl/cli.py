@@ -16,6 +16,8 @@ def main(argv=None):
     ap.add_argument("-f", "--format", choices=["mp3", "m4a"], default="mp3")
     ap.add_argument("-b", "--bitrate", default="320k")
     ap.add_argument("-j", "--jobs", type=int, default=3)
+    ap.add_argument("--to-phone", action="store_true",
+                    help="after downloading, send the songs to the connected iPhone or Android phone")
     a = ap.parse_args(argv)
 
     col = fetch(a.link)
@@ -39,6 +41,19 @@ def main(argv=None):
     if ok and col.kind != "track":
         write_m3u(folder, col.name, ok)
     print(f"Done: {len(ok)}/{len(col.tracks)} saved.")
+    if a.to_phone and ok:
+        from . import devices
+
+        devices._com_init()
+        phones = devices.detect()
+        if not phones:
+            print("No phone connected.")
+        else:
+            print(f"Sending to {phones[0].name}...")
+            try:
+                print(devices.send(phones[0], ok, col.name if col.kind != "track" else None))
+            except Exception as e:  # noqa: BLE001
+                print(f"Couldn't send to phone: {e}")
     return 0 if len(ok) == len(col.tracks) else 1
 
 

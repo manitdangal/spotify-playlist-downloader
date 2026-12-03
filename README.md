@@ -13,6 +13,20 @@ A small Windows desktop app that downloads a **public Spotify playlist, album or
 
 Songs you already have are skipped, so pressing **Download all** again only fetches what's missing or failed.
 
+## Send to your phone
+
+Plug in a phone with a USB cable. The app detects it on its own and shows it under **Phone**.
+
+- **Send to phone after download**: tick it, and the playlist goes onto the phone as soon as it finishes downloading.
+- **Send a folder to phone…**: pick any music folder on your PC and send it.
+
+**iPhone**: songs go into the iPhone's own **Music app** (offline) in a playlist with the same name, the way an iTunes sync does. The app drives desktop iTunes in the background.
+- If Apple's drivers / iTunes are missing, the app offers to install them: it downloads iTunes from apple.com, checks the installer is signed by Apple Inc. and installs it (one Windows admin prompt).
+- One-time setup: on the iPhone turn **off** Settings > Music > **Sync Library**, then in iTunes open the phone's Summary page, tick **Manually manage music and videos** and click Apply. Apple doesn't let any PC add songs while Sync Library is on. Turning it off removes Apple Music downloads from the phone.
+- An iPhone takes iTunes music from one PC only.
+
+**Android**: songs are copied into the phone's **Music** folder (in a subfolder named after the playlist). On the phone, pick **File transfer** in the USB notification. If USB debugging is on and `adb` is installed, adb is used instead.
+
 ## Install (Windows)
 
 Download `SpotifyPlaylistDownloader-win64.zip` from Releases, unzip it, then run:

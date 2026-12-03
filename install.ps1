@@ -24,7 +24,7 @@ $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SpotifyPlaylis
 New-Item $key -Force | Out-Null
 Set-ItemProperty $key DisplayName $name
 Set-ItemProperty $key DisplayIcon "$exe,0"
-Set-ItemProperty $key DisplayVersion "1.0.0"
+Set-ItemProperty $key DisplayVersion "1.1.0"
 Set-ItemProperty $key Publisher "spotify-playlist-downloader"
 Set-ItemProperty $key InstallLocation $dest
 Set-ItemProperty $key UninstallString "powershell -ExecutionPolicy Bypass -File `"$dest\uninstall.ps1`""

@@ -7,6 +7,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,7 +15,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import __version__
+from . import __version__, devices
 from .downloader import download_track, output_path, safe_name, write_m3u
 from .spotify import UA, Collection, SpotifyError, fetch
 
@@ -23,6 +24,8 @@ CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "SpotifyPlaylistDown
 CONFIG_FILE = CONFIG_DIR / "settings.json"
 GREEN = "#1DB954"
 GREEN_DARK = "#169c46"
+AUDIO_TYPES = {".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".aiff"}
+IPHONE_TYPES = {".mp3", ".m4a", ".aac", ".wav", ".aiff"}
 
 STATUS_COLORS = {
     "Done": GREEN, "Already downloaded": GREEN,
@@ -39,6 +42,7 @@ def load_settings() -> dict:
     default = {
         "folder": str(Path.home() / "Music" / "Spotify Downloads"),
         "format": "mp3", "bitrate": "320k", "threads": "3", "subfolder": True,
+        "send_to_phone": False,
     }
     try:
         default.update(json.loads(CONFIG_FILE.read_text("utf-8")))
@@ -60,7 +64,7 @@ class App(ctk.CTk):
         super().__init__()
         ctk.set_appearance_mode("dark")
         self.title(APP_NAME)
-        self.geometry("860x680")
+        self.geometry("900x740")
         self.minsize(720, 520)
         try:
             self.iconbitmap(str(resource("icon.ico")))
@@ -74,9 +78,13 @@ class App(ctk.CTk):
         self.cancel = threading.Event()
         self.busy = False
         self.cover_img = None
+        self.phones: list[devices.Phone] = []
+        self.phone_busy = False
+        self.driver_prompted = False
 
         self._build()
         self.after(100, self._poll)
+        threading.Thread(target=self._watch_phones, daemon=True).start()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ---------- layout ----------
@@ -129,6 +137,21 @@ class App(ctk.CTk):
         if self.settings.get("subfolder", True):
             self.subfolder.select()
         self.subfolder.pack(side="left")
+
+        phone = ctk.CTkFrame(opts, fg_color="transparent")
+        phone.grid(row=2, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 10))
+        self.phone_lbl = ctk.CTkLabel(phone, text="Phone: looking…", text_color="#9a9a9a")
+        self.phone_lbl.pack(side="left")
+        self.phone_pick = ctk.CTkOptionMenu(phone, values=["-"], width=170)
+        self.send_after = ctk.CTkCheckBox(phone, text="Send to phone after download")
+        if self.settings.get("send_to_phone"):
+            self.send_after.select()
+        self.send_after.pack(side="left", padx=(16, 8))
+        self.send_folder_btn = ctk.CTkButton(phone, text="Send a folder to phone…", width=170,
+                                             command=self.send_folder)
+        self.send_folder_btn.pack(side="right")
+        self.driver_btn = ctk.CTkButton(phone, text="Install Apple drivers", width=160,
+                                        fg_color="#3b6fd8", command=self.install_drivers)
 
         info = ctk.CTkFrame(self, fg_color="transparent")
         info.grid(row=3, column=0, sticky="ew", pady=(8, 4), **pad)
@@ -250,6 +273,7 @@ class App(ctk.CTk):
             "folder": self.folder.get().strip(), "format": self.fmt.get(),
             "bitrate": self.bitrate.get(), "threads": self.threads.get(),
             "subfolder": bool(self.subfolder.get()),
+            "send_to_phone": bool(self.send_after.get()),
         })
         save_settings(self.settings)
 
@@ -266,6 +290,11 @@ class App(ctk.CTk):
         folder = self.target_folder()
         fmt, bitrate = self.fmt.get(), self.bitrate.get()
         workers = int(self.threads.get())
+        send_after = bool(self.send_after.get())
+        if send_after and not self.phones:
+            messagebox.showinfo(APP_NAME, "No phone is connected. Songs will still download; "
+                                "plug in a phone and use 'Send a folder to phone…' later.")
+            send_after = False
 
         def one(i):
             t = col.tracks[i]
@@ -294,6 +323,9 @@ class App(ctk.CTk):
             if files and col.kind != "track":
                 write_m3u(folder, col.name, [files[k] for k in sorted(files)])
             self.events.put(("finished", len(files), len(col.tracks)))
+            if files and send_after:
+                name = col.name if col.kind != "track" else None
+                self._send_now([files[k] for k in sorted(files)], name)
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -301,6 +333,111 @@ class App(ctk.CTk):
         self.cancel.set()
         self.stop_btn.configure(state="disabled")
         self.status.configure(text="Stopping after current songs…")
+
+    # ---------- phone ----------
+    def _watch_phones(self):
+        try:
+            import pythoncom
+
+            pythoncom.CoInitialize()
+        except Exception:  # noqa: BLE001
+            pass
+        last = None
+        while True:
+            try:
+                found = devices.detect()
+                need_driver = any(p.kind == "iphone" for p in found) and not (
+                    devices.apple_drivers_installed() and devices.itunes_installed())
+            except Exception:  # noqa: BLE001
+                found, need_driver = [], False
+            key = ([(p.kind, p.name, p.via) for p in found], need_driver)
+            if key != last:
+                last = key
+                self.events.put(("phones", found, need_driver))
+            time.sleep(3)
+
+    def _show_phones(self, found, need_driver):
+        self.phones = found
+        if not found:
+            self.phone_lbl.configure(text="Phone: none connected", text_color="#9a9a9a")
+            self.phone_pick.pack_forget()
+        else:
+            names = [self._phone_label(p) for p in found]
+            self.phone_lbl.configure(text="Phone:", text_color=GREEN)
+            self.phone_pick.configure(values=names)
+            if self.phone_pick.get() not in names:
+                self.phone_pick.set(names[0])
+            self.phone_pick.pack(side="left", padx=(6, 0), after=self.phone_lbl)
+        if need_driver:
+            self.driver_btn.pack(side="right", padx=8)
+            if not self.driver_prompted:
+                self.driver_prompted = True
+                if messagebox.askyesno(APP_NAME, "An iPhone is connected but Apple's drivers "
+                                       "(iTunes) aren't installed.\n\nDownload iTunes from "
+                                       "apple.com and install it now?"):
+                    self.install_drivers()
+        else:
+            self.driver_btn.pack_forget()
+
+    @staticmethod
+    def _phone_label(p):
+        return ("iPhone: " if p.kind == "iphone" else "Android: ") + p.name
+
+    def _chosen_phone(self):
+        if not self.phones:
+            return None
+        sel = self.phone_pick.get()
+        return next((p for p in self.phones if self._phone_label(p) == sel), self.phones[0])
+
+    def _send_now(self, files, playlist):
+        phone = self._chosen_phone()
+        if phone is None:
+            self.events.put(("phone_done", "No phone connected."))
+            return
+        if phone.kind == "iphone":
+            files = [f for f in files if f.suffix.lower() in IPHONE_TYPES]
+        self.events.put(("phone_log", f"Sending {len(files)} songs to {phone.name}…"))
+        try:
+            msg = devices.send(phone, files, playlist,
+                               log=lambda m: self.events.put(("phone_log", m)))
+        except Exception as e:  # noqa: BLE001
+            msg = f"Couldn't send to phone: {e}"
+        self.events.put(("phone_done", msg))
+
+    def send_folder(self):
+        if self.phone_busy:
+            return
+        if not self.phones:
+            messagebox.showinfo(APP_NAME, "Plug in an iPhone or Android phone first. "
+                                "(Android: pick 'File transfer' on the phone. "
+                                "iPhone: unlock it and tap Trust.)")
+            return
+        d = filedialog.askdirectory(title="Choose a music folder to send",
+                                    initialdir=self.folder.get() or str(Path.home()))
+        if not d:
+            return
+        files = sorted(p for p in Path(d).rglob("*") if p.suffix.lower() in AUDIO_TYPES)
+        if not files:
+            messagebox.showinfo(APP_NAME, "No music files in that folder.")
+            return
+        self.phone_busy = True
+        self.send_folder_btn.configure(state="disabled")
+        threading.Thread(target=self._send_now, args=(files, Path(d).name), daemon=True).start()
+
+    def install_drivers(self):
+        if self.phone_busy:
+            return
+        self.phone_busy = True
+        self.driver_btn.configure(state="disabled")
+
+        def work():
+            try:
+                msg = devices.install_apple_drivers(log=lambda m: self.events.put(("phone_log", m)))
+            except Exception as e:  # noqa: BLE001
+                msg = f"Driver install failed: {e}"
+            self.events.put(("phone_done", msg))
+
+        threading.Thread(target=work, daemon=True).start()
 
     # ---------- event loop ----------
     def _poll(self):
@@ -327,6 +464,18 @@ class App(ctk.CTk):
                     done, total, ok = ev[1], ev[2], ev[3]
                     self.progress.set(done / total if total else 0)
                     self.status.configure(text=f"{done} of {total} processed · {ok} saved")
+                elif kind == "phones":
+                    self._show_phones(ev[1], ev[2])
+                elif kind == "phone_log":
+                    self.phone_busy = True
+                    self.status.configure(text=ev[1])
+                elif kind == "phone_done":
+                    self.phone_busy = False
+                    self.send_folder_btn.configure(state="normal")
+                    self.driver_btn.configure(state="normal")
+                    self.status.configure(text=ev[1])
+                    if ev[1].startswith(("Couldn't", "Driver install failed")):
+                        messagebox.showerror(APP_NAME, ev[1])
                 elif kind == "finished":
                     ok, total = ev[1], ev[2]
                     self.busy = False
