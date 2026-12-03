@@ -1,12 +1,12 @@
 """Detect a phone on USB and put downloaded songs on it.
 
 iPhone
-    Songs go into the iPhone's own Music app (offline), the same way an iTunes
-    sync does it: the songs are added to iTunes on this PC, then copied to the
-    phone into a playlist with the same name. Needs desktop iTunes, which also
-    installs Apple's USB driver ("Apple Mobile Device Service"). If it is
-    missing, `install_apple_drivers()` downloads iTunes from apple.com, checks
-    the file is signed by Apple Inc. and installs it.
+    Songs go into the iPhone's own Music app (offline), in a playlist with the
+    same name, through the phone's own sync service (see iphone_sync.py). No
+    iTunes needed: only Apple's USB driver ("Apple Mobile Device Service").
+    If it is missing, `install_apple_drivers()` downloads Apple's installer
+    from apple.com, checks it is signed by Apple Inc. and installs just the
+    driver package.
 
 Android
     Songs are copied into the phone's Music folder over USB file transfer
@@ -32,13 +32,6 @@ APPLE_VID = "VID_05AC"
 _MUSIC_STORAGE_HINTS = ("internal", "phone", "storage", "card", "sd")
 
 Log = Callable[[str], None]
-SYNC_LIBRARY_HELP = (
-    "The iPhone didn't accept the songs. This happens when Sync Library (iCloud "
-    "Music) is on: on the iPhone go to Settings > Music and turn off Sync Library, "
-    "then in iTunes open the phone's Summary page, tick 'Manually manage music and "
-    "videos' and click Apply. Note: turning off Sync Library removes Apple Music "
-    "songs you downloaded on the phone (you can download them again later)."
-)
 
 
 @dataclass
@@ -245,122 +238,6 @@ def _push_android_adb(phone: Phone, files: list[Path], album: str | None, log: L
     return sent
 
 
-# ---------------------------------------------------------------- iPhone
-def _wait(status, pythoncom):
-    while status is not None and getattr(status, "InProgress", False):
-        pythoncom.PumpWaitingMessages()
-        time.sleep(0.1)
-
-
-def _user_playlist(obj):
-    """Make sure we can call AddTrack/AddFile on a playlist object."""
-    try:
-        obj.AddTrack  # noqa: B018
-        return obj
-    except AttributeError:
-        import win32com.client
-
-        return win32com.client.CastTo(obj, "IITUserPlaylist")
-
-
-def _push_iphone(files: list[Path], playlist: str | None, log: Log) -> int:
-    if not itunes_installed():
-        raise DeviceError("iTunes is needed to put songs on an iPhone. "
-                          "Use 'Install Apple drivers' first.")
-    pythoncom = _com_init()
-    import win32com.client
-
-    log("Starting iTunes...")
-    app = win32com.client.Dispatch("iTunes.Application")
-
-    # 1) add songs to the iTunes library on this PC
-    tracks = []
-    lib = app.LibraryPlaylist
-    for f in files:
-        log(f"Adding to iTunes: {f.name}")
-        st = lib.AddFile(str(f.resolve()))
-        _wait(st, pythoncom)
-        if st is not None and st.Tracks is not None and st.Tracks.Count:
-            tracks.append(st.Tracks.Item(1))
-
-    # 2) find the iPhone in iTunes
-    def find_device():
-        for i in range(1, app.Sources.Count + 1):
-            s = app.Sources.Item(i)
-            if s.Kind == 2:  # ITSourceKindIPod: iPhone, iPad and iPod all show up as this
-                return s
-        return None
-
-    device = None
-    for attempt in range(2):
-        for _ in range(40):
-            device = find_device()
-            if device is not None and device.Name:
-                break
-            log("Waiting for iTunes to see the iPhone (keep it unlocked)...")
-            time.sleep(1.5)
-        if device is not None and device.Name:
-            break
-        if attempt == 0:
-            # iTunes sometimes misses a phone that was plugged in before it
-            # started; a restart makes it look again.
-            log("Restarting iTunes so it finds the iPhone...")
-            try:
-                app.Quit()
-            except Exception:  # noqa: BLE001
-                pass
-            del app
-            time.sleep(6)
-            app = win32com.client.Dispatch("iTunes.Application")
-            lib = app.LibraryPlaylist
-            tracks = []
-            for f in files:  # re-fetch track objects from the new iTunes instance
-                st = lib.AddFile(str(f.resolve()))
-                _wait(st, pythoncom)
-                if st is not None and st.Tracks is not None and st.Tracks.Count:
-                    tracks.append(st.Tracks.Item(1))
-    if device is None:
-        raise DeviceError("iTunes can't see the iPhone. Unlock it, tap 'Trust This "
-                          "Computer', then try again.")
-    log(f"Found {device.Name} in iTunes")
-
-    # 3) copy songs to the phone, into a playlist with the same name
-    name = playlist or "Spotify Downloads"
-    try:
-        pl = device.Playlists.ItemByName(name)
-        if pl is None:
-            pl = app.CreatePlaylistInSource(name, device)
-        pl = _user_playlist(pl)
-        have = set()
-        for i in range(1, pl.Tracks.Count + 1):
-            t = pl.Tracks.Item(i)
-            have.add((t.Name.lower(), t.Artist.lower()))
-        before = pl.Tracks.Count
-        sent = 0
-        for t in tracks:
-            if (t.Name.lower(), t.Artist.lower()) in have:
-                continue
-            log(f"Copying to {device.Name}: {t.Artist} - {t.Name}")
-            _wait(pl.AddTrack(t), pythoncom)
-            sent += 1
-    except Exception as e:  # noqa: BLE001
-        sent, before, err = -1, 0, e
-    else:
-        err = None
-    if sent > 0:
-        # iTunes accepts the request even when the phone refuses music
-        # (Sync Library on), so check the songs really arrived.
-        for _ in range(60):
-            if pl.Tracks.Count >= before + sent:
-                return sent
-            pythoncom.PumpWaitingMessages()
-            time.sleep(1)
-        raise DeviceError(SYNC_LIBRARY_HELP)
-    if sent == 0:
-        return 0
-    raise DeviceError(f"{SYNC_LIBRARY_HELP} (iTunes said: {err})") from err
-
-
 # ---------------------------------------------------------------- public
 def send(phone: Phone, files: list[Path], playlist: str | None, log: Log = print) -> str:
     files = [f for f in files if f and f.exists()]
@@ -368,8 +245,12 @@ def send(phone: Phone, files: list[Path], playlist: str | None, log: Log = print
         return "No downloaded songs to send."
     _com_init()
     if phone.kind == "iphone":
-        n = _push_iphone(files, playlist, log)
-        return f"Sent {n} new songs to the iPhone (Music app, playlist \"{playlist or 'Spotify Downloads'}\")."
+        from . import iphone_sync
+
+        try:
+            return iphone_sync.send_songs(files, playlist, log)
+        except iphone_sync.SyncError as e:
+            raise DeviceError(str(e)) from e
     if phone.via == "adb":
         n = _push_android_adb(phone, files, playlist, log)
     else:
@@ -388,7 +269,7 @@ def _signed_by_apple(path: Path) -> bool:
     return r.stdout.strip() == "OK"
 
 
-def install_apple_drivers(log: Log = print, include_itunes: bool = True) -> str:
+def install_apple_drivers(log: Log = print, include_itunes: bool = False) -> str:
     """Install Apple's USB driver (and optionally iTunes) from apple.com.
 
     Downloads Apple's official installer, checks it is signed by Apple Inc.,

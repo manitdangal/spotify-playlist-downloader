@@ -20,22 +20,23 @@ Plug in a phone with a USB cable. The app detects it on its own and shows it und
 - **Send to phone after download**: tick it, and the playlist goes onto the phone as soon as it finishes downloading.
 - **Send a folder to phone…**: pick any music folder on your PC and send it.
 
-**iPhone**: songs go into the iPhone's own **Music app** (offline) in a playlist with the same name, the way an iTunes sync does. The app drives desktop iTunes in the background.
-- If Apple's drivers / iTunes are missing, the app offers to install them: it downloads iTunes from apple.com, checks the installer is signed by Apple Inc. and installs it (one Windows admin prompt).
-- One-time setup: on the iPhone turn **off** Settings > Music > **Sync Library**, then in iTunes open the phone's Summary page, tick **Manually manage music and videos** and click Apply. Apple doesn't let any PC add songs while Sync Library is on. Turning it off removes Apple Music downloads from the phone.
-- An iPhone takes iTunes music from one PC only.
+**iPhone**: songs go into the iPhone's own **Music app** (offline) in a playlist with the same name, the way an iTunes sync does, but **without iTunes**. The app talks to the phone's own sync service directly, over Apple's USB driver, like 3uTools and similar tools.
+- Only Apple's USB driver ("Apple Mobile Device Service") is needed. If it's missing, the app offers to install it: it downloads Apple's installer from apple.com, checks it is signed by Apple Inc., and installs just the driver (one Windows admin prompt). Setup.exe can do this for you too.
+- Unlock the iPhone and tap **Trust** the first time you plug it in.
+- On the iPhone, turn **off** Settings > Music > **Sync Library** (iCloud Music). Apple doesn't let any PC add songs while it's on.
+- MP3 and M4A files are sent. Songs already on the phone are skipped.
+- **Don't sync this iPhone's music with iTunes afterwards.** iTunes doesn't know these songs and may remove them.
+- Tested on an iPhone 8 with iOS 16. The sync protocol has been the same from older iOS versions up to current ones, but not every model and version has been tested.
 
 **Android**: songs are copied into the phone's **Music** folder (in a subfolder named after the playlist). On the phone, pick **File transfer** in the USB notification. If USB debugging is on and `adb` is installed, adb is used instead.
 
 ## Install (Windows)
 
-Download `SpotifyPlaylistDownloader-win64.zip` from Releases, unzip it, then run:
+Download **`SpotifyPlaylistDownloader-Setup.exe`** from [Releases](https://github.com/manitdangal/spotify-playlist-downloader/releases/latest) and run it. Nothing else is needed: Python, FFmpeg and everything else are included.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
+It installs to `%LOCALAPPDATA%\Programs\SpotifyPlaylistDownloader`, adds Start menu and desktop shortcuts and an uninstaller in *Apps & features*. No admin rights needed.
 
-It installs to `%LOCALAPPDATA%\Programs\SpotifyPlaylistDownloader`, adds Start menu and desktop shortcuts and an entry in *Apps & features* for uninstalling. No admin rights needed.
+The installer isn't code-signed, so Windows SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**.
 
 ### Build from source
 
@@ -71,6 +72,12 @@ Settings are remembered in `%APPDATA%\SpotifyPlaylistDownloader\settings.json`.
 - Spotify's embed page lists at most the first 100 songs of a playlist.
 - Audio comes from YouTube, so quality depends on the upload; very rarely the match is the wrong version.
 
+## Credits
+
+The iPhone sync is based on the protocol notes and signing code of [rustunes](https://github.com/fbiba/rustunes) (MIT). It uses [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) to reach the phone.
+
 ## Legal
 
 This tool does not download from Spotify or bypass any DRM. Only download music you have the right to, and respect copyright law and YouTube's terms where you live.
+
+Not affiliated with Spotify, Apple or YouTube. Provided as is, under the MIT license (see [LICENSE](LICENSE) and [TERMS.txt](TERMS.txt)).

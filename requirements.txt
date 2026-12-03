@@ -4,3 +4,5 @@ customtkinter>=5.2
 pillow>=10.0
 imageio-ffmpeg>=0.5
 pywin32>=306
+pymobiledevice3>=4.0
+cryptography>=42

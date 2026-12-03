@@ -1,0 +1,72 @@
+SPOTIFY PLAYLIST DOWNLOADER - TERMS OF USE
+Publisher: manitdangal
+
+Please read these terms before installing. By installing or using this
+software you agree to them.
+
+1. Free software, no warranty
+   This software is free and open source under the MIT license (below). It is
+   provided "as is", without any warranty. You use it at your own risk.
+
+2. Use it lawfully
+   The app finds songs on YouTube and saves them on your computer. Only
+   download music you have the right to download and keep. You are
+   responsible for following copyright law and the terms of YouTube, Spotify
+   and any other service in your country.
+
+3. Not affiliated
+   This app is not made, endorsed or supported by Spotify, Apple, Google or
+   YouTube. Those names are trademarks of their owners and are used only to
+   describe what the app works with.
+
+4. iPhone sync
+   Sending songs to an iPhone uses the phone's own music sync service without
+   iTunes. Apple does not document or support this. It has been tested, but it
+   may not work on every iPhone or iOS version. If you later sync the same
+   iPhone's music with iTunes, iTunes may remove songs this app added. Back up
+   anything important on your phone first.
+
+5. Apple's driver
+   If you choose to, the app downloads Apple's own installer from apple.com,
+   checks it is signed by Apple Inc., and installs only Apple's USB driver
+   ("Apple Mobile Device Support"). That driver is Apple's software and is
+   covered by Apple's own license terms.
+
+6. Privacy
+   The app does not collect, send or sell any personal data. It only connects
+   to Spotify's public pages, YouTube, apple.com (for the driver) and your
+   phone over USB. Settings stay on your computer.
+
+7. Changes
+   These terms may change in future versions. The version shipped with each
+   release applies to that release.
+
+----------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2026 manitdangal
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----------------------------------------------------------------------------
+The iPhone sync (spotify_dl/iphone_sync.py) follows the protocol notes and
+signing code of rustunes (https://github.com/fbiba/rustunes):
+
+MIT License, Copyright (c) 2026 Feim Biba. The same permission notice and
+warranty disclaimer as above apply to that work.

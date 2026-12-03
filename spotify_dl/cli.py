@@ -50,8 +50,10 @@ def main(argv=None):
             print("No phone connected.")
         else:
             print(f"Sending to {phones[0].name}...")
+            if phones[0].kind == "iphone":
+                ok = [p for p in ok if p.suffix.lower() in (".mp3", ".m4a")]
             try:
-                print(devices.send(phones[0], ok, col.name if col.kind != "track" else None))
+                print(devices.send(phones[0], ok,col.name if col.kind != "track" else None))
             except Exception as e:  # noqa: BLE001
                 print(f"Couldn't send to phone: {e}")
     return 0 if len(ok) == len(col.tracks) else 1
