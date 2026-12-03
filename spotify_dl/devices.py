@@ -388,41 +388,84 @@ def _signed_by_apple(path: Path) -> bool:
     return r.stdout.strip() == "OK"
 
 
-def install_apple_drivers(log: Log = print) -> str:
-    """Download iTunes from apple.com, verify Apple's signature, install it.
+def install_apple_drivers(log: Log = print, include_itunes: bool = True) -> str:
+    """Install Apple's USB driver (and optionally iTunes) from apple.com.
 
-    iTunes brings the Apple Mobile Device USB driver and service. Windows shows
-    one admin (UAC) prompt.
+    Downloads Apple's official installer, checks it is signed by Apple Inc.,
+    extracts it, checks each package's Apple signature again, then installs
+    "Apple Mobile Device Support" (the driver + service 3uTools and similar
+    tools rely on) silently. iTunes itself is only installed when
+    include_itunes is True. Everything runs in ONE elevated step, so Windows
+    shows a single admin prompt.
     """
-    if itunes_installed() and apple_drivers_installed():
-        return "Apple drivers and iTunes are already installed."
-    tmp = Path(tempfile.mkdtemp(prefix="itunes_"))
-    exe = tmp / "iTunes64Setup.exe"
-    log("Downloading iTunes from apple.com...")
-    req = urllib.request.Request(ITUNES_URL, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(exe, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        got = 0
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-            got += len(chunk)
-            if total:
-                log(f"Downloading iTunes… {got * 100 // total}%")
-    log("Checking the installer is signed by Apple...")
-    if not _signed_by_apple(exe):
-        exe.unlink(missing_ok=True)
-        raise DeviceError("The downloaded installer is not signed by Apple, so it was deleted.")
-    log("Installing (approve the Windows prompt)...")
-    import win32con
-    import win32event
-    from win32com.shell import shell, shellcon
+    have_driver = apple_drivers_installed()
+    have_itunes = itunes_installed()
+    if have_driver and (have_itunes or not include_itunes):
+        return "Apple drivers are already installed."
+    tmp = Path(tempfile.mkdtemp(prefix="appledrv_"))
+    try:
+        exe = tmp / "iTunes64Setup.exe"
+        log("Downloading Apple's installer from apple.com...")
+        req = urllib.request.Request(ITUNES_URL, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=60) as r, open(exe, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            got = 0
+            last = -1
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                got += len(chunk)
+                if total and got * 100 // total != last:
+                    last = got * 100 // total
+                    log(f"Downloading Apple's installer... {last}%")
+        log("Checking the installer is signed by Apple...")
+        if not _signed_by_apple(exe):
+            raise DeviceError("The downloaded installer is not signed by Apple, so it was not used.")
 
-    info = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas",
-                                lpFile=str(exe), lpParameters="/qn /norestart",
-                                nShow=win32con.SW_HIDE)
-    win32event.WaitForSingleObject(info["hProcess"], win32event.INFINITE)
-    shutil.rmtree(tmp, ignore_errors=True)
+        log("Unpacking...")
+        out = tmp / "x"
+        out.mkdir()
+        r = subprocess.run([str(exe), "/extract", str(out)], capture_output=True,
+                           timeout=600, creationflags=_NO_WINDOW)
+        driver = next(out.glob("AppleMobileDeviceSupport*.msi"), None)
+        itunes = next(out.glob("iTunes*.msi"), None)
+        if driver is None:
+            raise DeviceError("Apple's installer didn't contain the driver package.")
+        packages = []
+        if not have_driver:
+            packages.append(driver)
+        if include_itunes and not have_itunes and itunes is not None:
+            packages.append(itunes)
+        for pkg in packages:
+            if not _signed_by_apple(pkg):
+                raise DeviceError(f"{pkg.name} is not signed by Apple, so it was not installed.")
+
+        names = " and ".join("Apple drivers" if "Device" in p.name else "iTunes" for p in packages)
+        log(f"Installing {names} (approve the one Windows prompt)...")
+        lines = [f"$p = Start-Process msiexec.exe -ArgumentList '/i','\"{pkg}\"','/qn','/norestart' "
+                 "-Wait -PassThru; if ($p.ExitCode -notin 0,3010) { exit $p.ExitCode }"
+                 for pkg in packages]
+        script = tmp / "install.ps1"
+        script.write_text("\n".join(lines) + "\nexit 0\n", "utf-8")
+
+        import win32con
+        import win32event
+        import win32process
+        from win32com.shell import shell, shellcon
+
+        try:
+            info = shell.ShellExecuteEx(
+                fMask=shellcon.SEE_MASK_NOCLOSEPROCESS, lpVerb="runas", lpFile="powershell.exe",
+                lpParameters=f'-NoProfile -ExecutionPolicy Bypass -File "{script}"',
+                nShow=win32con.SW_HIDE)
+        except Exception as e:  # noqa: BLE001
+            raise DeviceError("The Windows admin prompt was declined, so nothing was installed.") from e
+        win32event.WaitForSingleObject(info["hProcess"], win32event.INFINITE)
+        code = win32process.GetExitCodeProcess(info["hProcess"])
+        if code != 0:
+            raise DeviceError(f"Apple's installer stopped with error {code}.")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     if not apple_drivers_installed():
-        raise DeviceError("The installer finished but the Apple driver isn't there. "
-                          "Try running it again or restart the PC.")
-    return "Apple drivers and iTunes installed. Unplug and replug the iPhone."
+        raise DeviceError("The install finished but the Apple driver isn't there. "
+                          "Restart the PC and try again.")
+    return f"{names} installed. Unplug and replug the iPhone."
