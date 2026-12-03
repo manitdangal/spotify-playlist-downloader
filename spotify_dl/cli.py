@@ -10,7 +10,7 @@ from .spotify import fetch
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="spotify-dl", description="Download a Spotify playlist, album or track.")
+    ap = argparse.ArgumentParser(prog="spotify-dl", description="Download a Spotify, YouTube or YouTube Music playlist, album or track.")
     ap.add_argument("link")
     ap.add_argument("-o", "--output", default=str(Path.home() / "Music" / "Spotify Downloads"))
     ap.add_argument("-f", "--format", choices=["mp3", "m4a"], default="mp3")

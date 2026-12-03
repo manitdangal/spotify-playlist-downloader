@@ -1,6 +1,7 @@
 """Find each track on YouTube, download the audio, convert and tag it."""
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
@@ -102,8 +103,33 @@ def _fetch_bytes(url: str) -> bytes | None:
         return None
 
 
+def _square(data: bytes | None) -> bytes | None:
+    """YouTube thumbnails are 4:3 with black bars: crop the middle square."""
+    if not data:
+        return data
+    try:
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        w, h = img.size
+        if abs(w - h) < 4:
+            return data
+        side = min(w, h * 3 // 4) if w > h else w
+        left, top = (w - side) // 2, (h - side) // 2
+        out = io.BytesIO()
+        img.crop((left, top, left + side, top + side)).save(out, "JPEG", quality=92)
+        return out.getvalue()
+    except Exception:  # noqa: BLE001
+        return data
+
+
 def tag_file(path: Path, track: Track, fmt: str) -> None:
-    cover = _fetch_bytes(track.cover_url)
+    cover = None
+    if track.source_url and "/hqdefault.jpg" in track.cover_url:  # try the HD thumbnail first
+        cover = _fetch_bytes(track.cover_url.replace("/hqdefault.jpg", "/maxresdefault.jpg"))
+    cover = cover or _fetch_bytes(track.cover_url)
+    if track.source_url:
+        cover = _square(cover)
     if fmt == "mp3":
         try:
             tags = ID3(path)
@@ -154,9 +180,12 @@ def download_track(
         on_status("Already downloaded")
         return out
 
-    on_status("Searching")
-    track_details(track)
-    url = find_on_youtube(track)
+    if track.source_url:  # YouTube link: download this exact video
+        url = track.source_url
+    else:
+        on_status("Searching")
+        track_details(track)
+        url = find_on_youtube(track)
     if not url:
         raise RuntimeError("No match found on YouTube")
     if cancelled():

@@ -1,7 +1,9 @@
 ; Inno Setup script: builds dist\SpotifyPlaylistDownloader-Setup.exe from the PyInstaller output.
 #define AppName "Spotify Playlist Downloader"
 #define AppExe "SpotifyPlaylistDownloader.exe"
-#define AppVersion "2.0.0"
+#ifndef AppVersion
+  #define AppVersion "2.1.0"
+#endif
 #ifndef Src
   #define Src "dist\SpotifyPlaylistDownloader"
 #endif
@@ -56,6 +58,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "--install-apple-driver"; StatusMsg: "Checking Apple's iPhone driver..."; Tasks: appledriver; Flags: waituntilterminated
 Filename: "{app}\{#AppExe}"; Description: "Open {#AppName}"; Flags: nowait postinstall skipifsilent
+; In-app updates run Setup silently: reopen the app when done.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [Code]
 // Remove the uninstall entry left by the older script-based installer (v1.x).

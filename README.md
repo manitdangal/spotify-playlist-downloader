@@ -1,6 +1,6 @@
 # Spotify Playlist Downloader
 
-A small Windows desktop app that downloads a **public Spotify playlist, album or track** as tagged MP3 or M4A files.
+A Windows desktop app that downloads **public Spotify playlists, albums and tracks**, and **YouTube / YouTube Music playlists, albums and videos**, as tagged MP3 or M4A files, and can send them to your iPhone or Android phone.
 
 ![icon](assets/icon.png)
 
@@ -11,7 +11,13 @@ A small Windows desktop app that downloads a **public Spotify playlist, album or
 3. Converts it with FFmpeg and writes title, artist, album, year, track number and cover art.
 4. Saves an `.m3u8` playlist file next to the songs.
 
+**YouTube and YouTube Music links** skip the search: the exact videos in the playlist are downloaded, the title and artist are cleaned up (no "(Official Video)"), and the thumbnail becomes square cover art.
+
 Songs you already have are skipped, so pressing **Download all** again only fetches what's missing or failed.
+
+## Updates
+
+From v2.1.0 the app checks GitHub for a newer release when it starts. If one is out, a banner offers **Update now**: it downloads the new installer, checks it against the release, installs it over the current version (settings are kept) and reopens the app.
 
 ## Send to your phone
 
@@ -68,7 +74,7 @@ Settings are remembered in `%APPDATA%\SpotifyPlaylistDownloader\settings.json`.
 
 ## Limits
 
-- Only **public** playlists work. Private ones and "Liked Songs" can't be read without signing in.
+- Only **public** playlists work (Spotify and YouTube). Private ones and "Liked Songs" can't be read without signing in.
 - Spotify's embed page lists at most the first 100 songs of a playlist.
 - Audio comes from YouTube, so quality depends on the upload; very rarely the match is the wrong version.
 

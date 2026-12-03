@@ -12,10 +12,11 @@ $ErrorActionPreference = "Continue"  # PyInstaller logs to stderr
     --hidden-import pymobiledevice3.services.afc --hidden-import win32com.shell.shell `
     --hidden-import win32timezone app.py
 if ($LASTEXITCODE) { throw "PyInstaller failed" }
+$version = (Select-String -Path spotify_dl\__init__.py -Pattern '"(.+)"').Matches[0].Groups[1].Value
 # Stage in a short path: some bundled files go past Windows' 260-character limit otherwise.
 $stage = Join-Path $env:TEMP "spdl-stage"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 robocopy dist\SpotifyPlaylistDownloader $stage /E /NFL /NDL /NJH /NJS /NP | Out-Null
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Q "/DSrc=$stage" installer.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Q "/DSrc=$stage" "/DAppVersion=$version" installer.iss
 if ($LASTEXITCODE) { throw "Inno Setup failed" }
 Write-Host "Built dist\SpotifyPlaylistDownloader-Setup.exe"

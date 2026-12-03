@@ -15,7 +15,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import __version__, devices
+from . import __version__, devices, updater
 from .downloader import download_track, output_path, safe_name, write_m3u
 from .spotify import UA, Collection, SpotifyError, fetch
 
@@ -104,6 +104,7 @@ class App(ctk.CTk):
         self._build()
         self.after(100, self._poll)
         threading.Thread(target=self._watch_phones, daemon=True).start()
+        threading.Thread(target=lambda: self.events.put(("update", updater.check())), daemon=True).start()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ---------- layout ----------
@@ -116,16 +117,39 @@ class App(ctk.CTk):
         main = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
         main.grid(row=0, column=1, sticky="nsew")
         main.grid_columnconfigure(0, weight=1)
-        main.grid_rowconfigure(2, weight=1)
+        main.grid_rowconfigure(3, weight=1)
+        self.main = main
+
+        # update banner (shown only when a newer release exists)
+        self.update_bar = ctk.CTkFrame(main, fg_color="#10291A", corner_radius=14,
+                                       border_width=1, border_color="#1F5133")
+        self.update_bar.grid_columnconfigure(0, weight=1)
+        self.update_lbl = ctk.CTkLabel(self.update_bar, text="", anchor="w", text_color=TEXT,
+                                       font=font(13, "bold"))
+        self.update_lbl.grid(row=0, column=0, sticky="w", padx=16, pady=10)
+        self.update_notes_btn = ctk.CTkButton(self.update_bar, text="What's new", width=100, height=32,
+                                              corner_radius=16, fg_color="transparent",
+                                              hover_color="#173A25", text_color=GREEN, font=font(12),
+                                              command=self._open_release)
+        self.update_notes_btn.grid(row=0, column=1, padx=4)
+        self.update_btn = ctk.CTkButton(self.update_bar, text="Update now", width=130, height=32,
+                                        corner_radius=16, fg_color=GREEN, hover_color=GREEN_DARK,
+                                        text_color="#000", font=font(12, "bold"),
+                                        command=self.start_update)
+        self.update_btn.grid(row=0, column=2, padx=4)
+        ctk.CTkButton(self.update_bar, text="✕", width=32, height=32, corner_radius=16,
+                      fg_color="transparent", hover_color="#173A25", text_color=MUTED,
+                      command=lambda: self.update_bar.grid_remove()).grid(row=0, column=3, padx=(0, 10))
+        self.pending_update = None
 
         # link bar
         bar = ctk.CTkFrame(main, fg_color=CARD, corner_radius=26, border_width=1, border_color=LINE)
-        bar.grid(row=0, column=0, sticky="ew", padx=28, pady=(26, 18))
+        bar.grid(row=1, column=0, sticky="ew", padx=28, pady=(26, 18))
         bar.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(bar, text="\U0001F517", font=font(15), text_color=MUTED).grid(row=0, column=0, padx=(18, 4))
         self.url = ctk.CTkEntry(bar, height=44, border_width=0, fg_color=CARD, font=font(14),
                                 text_color=TEXT, placeholder_text_color=MUTED,
-                                placeholder_text="Paste a Spotify playlist, album or track link")
+                                placeholder_text="Paste a Spotify, YouTube or YouTube Music link (playlist, album or song)")
         self.url.grid(row=0, column=1, sticky="ew", pady=4)
         self.url.bind("<Return>", lambda e: self.load())
         self.load_btn = ctk.CTkButton(bar, text="Load", width=108, height=38, corner_radius=19,
@@ -135,7 +159,7 @@ class App(ctk.CTk):
 
         # hero
         hero = ctk.CTkFrame(main, fg_color=CARD, corner_radius=18)
-        hero.grid(row=1, column=0, sticky="ew", padx=28)
+        hero.grid(row=2, column=0, sticky="ew", padx=28)
         hero.grid_columnconfigure(1, weight=1)
         self.cover = ctk.CTkLabel(hero, text="♫", width=132, height=132, corner_radius=12,
                                   fg_color=CARD_HI, text_color="#3A3A44", font=font(54))
@@ -154,12 +178,12 @@ class App(ctk.CTk):
         self.list = ctk.CTkScrollableFrame(main, fg_color=BG, corner_radius=0,
                                            scrollbar_button_color=LINE,
                                            scrollbar_button_hover_color="#3A3A44")
-        self.list.grid(row=2, column=0, sticky="nsew", padx=20, pady=(14, 0))
+        self.list.grid(row=3, column=0, sticky="nsew", padx=20, pady=(14, 0))
         self.list.grid_columnconfigure(0, weight=1)
 
         # footer
         foot = ctk.CTkFrame(main, fg_color=SIDE, corner_radius=0, height=86)
-        foot.grid(row=3, column=0, sticky="ew")
+        foot.grid(row=4, column=0, sticky="ew")
         foot.grid_columnconfigure(0, weight=1)
         self.progress = ctk.CTkProgressBar(foot, height=4, corner_radius=2, progress_color=GREEN,
                                            fg_color=LINE)
@@ -203,7 +227,7 @@ class App(ctk.CTk):
         names.pack(side="left", padx=10)
         ctk.CTkLabel(names, text="Playlist Downloader", anchor="w", text_color=TEXT,
                      font=font(16, "bold")).pack(anchor="w")
-        ctk.CTkLabel(names, text=f"for Spotify links  ·  v{__version__}", anchor="w",
+        ctk.CTkLabel(names, text=f"Spotify · YouTube  ·  v{__version__}", anchor="w",
                      text_color=MUTED, font=font(11)).pack(anchor="w")
 
         # where & how
@@ -305,7 +329,7 @@ class App(ctk.CTk):
         if not link:
             return
         self.load_btn.configure(state="disabled", text="Loading…")
-        self.status.configure(text="Reading track list from Spotify…")
+        self.status.configure(text="Reading the track list…")
 
         def work():
             try:
@@ -339,6 +363,10 @@ class App(ctk.CTk):
             try:
                 from PIL import Image
 
+                if col.source == "youtube":
+                    from .downloader import _square
+
+                    cover = _square(cover)
                 img = Image.open(io.BytesIO(cover))
                 self.cover_img = ctk.CTkImage(img, size=(132, 132))
                 self.cover.configure(image=self.cover_img, text="")
@@ -372,7 +400,7 @@ class App(ctk.CTk):
         self.dl_btn.configure(state="normal" if col.tracks else "disabled")
         self.status.configure(text="Ready")
         self.progress.set(0)
-        if len(col.tracks) == 100 and col.kind == "playlist":
+        if len(col.tracks) == 100 and col.kind == "playlist" and col.source == "spotify":
             self.status.configure(text="Note: Spotify only shares the first 100 songs of a playlist this way.")
 
     def _remember(self):
@@ -490,7 +518,8 @@ class App(ctk.CTk):
 
     @staticmethod
     def _phone_label(p):
-        return ("iPhone: " if p.kind == "iphone" else "Android: ") + p.name
+        label = ("iPhone: " if p.kind == "iphone" else "Android: ") + p.name
+        return label + (" (unlock, pick File transfer)" if p.via == "locked" else "")
 
     def _chosen_phone(self):
         if not self.phones:
@@ -548,6 +577,50 @@ class App(ctk.CTk):
 
         threading.Thread(target=work, daemon=True).start()
 
+    # ---------- updates ----------
+    def _show_update(self, up):
+        if not up:
+            return
+        self.pending_update = up
+        self.update_lbl.configure(text=f"✨  Version {up.version} is available  "
+                                       f"(you have {__version__})")
+        self.update_bar.grid(row=0, column=0, sticky="ew", padx=28, pady=(20, 0))
+
+    def _open_release(self):
+        import webbrowser
+
+        if self.pending_update:
+            webbrowser.open(self.pending_update.page)
+
+    def start_update(self):
+        up = self.pending_update
+        if not up:
+            return
+        if (self.busy or self.phone_busy) and not messagebox.askyesno(
+                APP_NAME, "A download or phone transfer is still running. Stop it and update now?"):
+            return
+        self.cancel.set()
+        self.update_btn.configure(state="disabled", text="Downloading 0%")
+
+        def work():
+            try:
+                path = updater.download(up, lambda f: self.events.put(("update_progress", f)))
+                self.events.put(("update_ready", path))
+            except Exception as e:  # noqa: BLE001
+                self.events.put(("update_error", str(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish_update(self, path):
+        self.update_btn.configure(text="Installing…")
+        self._remember()
+        try:
+            updater.launch_installer(path)
+        except Exception as e:  # noqa: BLE001
+            self.events.put(("update_error", f"Couldn't start the installer: {e}"))
+            return
+        self.after(300, self.destroy)
+
     # ---------- event loop ----------
     def _poll(self):
         try:
@@ -572,6 +645,15 @@ class App(ctk.CTk):
                     done, total, ok = ev[1], ev[2], ev[3]
                     self.progress.set(done / total if total else 0)
                     self.status.configure(text=f"{done} of {total} processed · {ok} saved")
+                elif kind == "update":
+                    self._show_update(ev[1])
+                elif kind == "update_progress":
+                    self.update_btn.configure(text=f"Downloading {int(ev[1] * 100)}%")
+                elif kind == "update_ready":
+                    self._finish_update(ev[1])
+                elif kind == "update_error":
+                    self.update_btn.configure(state="normal", text="Update now")
+                    messagebox.showerror(APP_NAME, f"Update failed: {ev[1]}")
                 elif kind == "phones":
                     self._show_phones(ev[1], ev[2])
                 elif kind == "phone_log":

@@ -33,6 +33,7 @@ class Track:
     cover_url: str = ""
     year: str = ""
     number: int = 0
+    source_url: str = ""  # exact video to download (YouTube links); empty = search
 
     @property
     def artist(self) -> str:
@@ -50,6 +51,7 @@ class Collection:
     owner: str
     cover_url: str
     tracks: list[Track] = field(default_factory=list)
+    source: str = "spotify"
 
 
 class SpotifyError(Exception):
@@ -60,7 +62,7 @@ def parse_link(link: str) -> tuple[str, str]:
     m = _LINK_RE.search(link.strip())
     if not m:
         raise SpotifyError(
-            "That doesn't look like a Spotify playlist, album or track link."
+            "That doesn't look like a Spotify or YouTube playlist, album or track link."
         )
     return m.group(1), m.group(2)
 
@@ -106,6 +108,10 @@ def track_details(track: Track) -> Track:
 
 
 def fetch(link: str) -> Collection:
+    from . import youtube
+
+    if youtube.is_youtube(link):
+        return youtube.fetch(link)
     kind, sid = parse_link(link)
     e = _entity(kind, sid)
     cover = ""

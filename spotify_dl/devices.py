@@ -29,7 +29,6 @@ from typing import Callable
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 ITUNES_URL = "https://www.apple.com/itunes/download/win64"
 APPLE_VID = "VID_05AC"
-_MUSIC_STORAGE_HINTS = ("internal", "phone", "storage", "card", "sd")
 
 Log = Callable[[str], None]
 
@@ -127,35 +126,74 @@ def _adb_devices() -> list[tuple[str, str]]:
     return out
 
 
-def _mtp_music_folder(want_name: str | None = None):
-    """Return (device name, Shell Folder of the phone's Music folder) or None."""
+def _android_devices():
+    """(name, Shell folder) of portable devices in This PC that aren't iPhones/iPads."""
     import win32com.client
 
     shell = win32com.client.Dispatch("Shell.Application")
-    this_pc = shell.Namespace(17)
-    for dev in this_pc.Items():
+    for dev in shell.Namespace(17).Items():
         if dev.IsFileSystem:
             continue
         name = dev.Name
-        if "iphone" in name.lower() or "ipad" in name.lower():
-            continue
-        if want_name and name != want_name:
+        if any(x in name.lower() for x in ("iphone", "ipad", "apple")):
             continue
         try:
-            storages = dev.GetFolder.Items()
+            yield name, dev.GetFolder
         except Exception:  # noqa: BLE001
             continue
-        for st in storages:
-            if not st.IsFolder:
-                continue
-            if not any(h in st.Name.lower() for h in _MUSIC_STORAGE_HINTS):
-                continue
+
+
+def _storages(dev_folder):
+    """Storage folders of a phone, internal storage first, SD cards last."""
+    try:
+        items = [i for i in dev_folder.Items() if i.IsFolder]
+    except Exception:  # noqa: BLE001
+        return []
+    return sorted(items, key=lambda i: any(h in i.Name.lower() for h in ("sd", "card", "carte", "karte")))
+
+
+def _subfolder(parent, name: str, create: bool):
+    """Child folder by name (case-insensitive), optionally creating it."""
+    def find():
+        for i in parent.Items():
+            if i.IsFolder and i.Name.lower() == name.lower():
+                return i.GetFolder
+        return None
+
+    f = find()
+    if f is None and create:
+        parent.NewFolder(name)
+        for _ in range(40):  # MTP creates folders asynchronously
+            time.sleep(0.25)
+            f = find()
+            if f is not None:
+                break
+    return f
+
+
+def _mtp_music_folder(want_name: str | None = None, create: bool = False):
+    """Return (device name, Shell folder of Music, or None if locked) for the first phone.
+
+    A phone that is locked or set to "charging only" shows no storage: it's still
+    returned (with None) so the app can say what to do instead of showing nothing.
+    """
+    for name, dev in _android_devices():
+        if want_name and name != want_name:
+            continue
+        storages = _storages(dev)
+        if not storages:
+            return name, None
+        for st in storages:  # a storage that already has Music
             try:
-                for f in st.GetFolder.Items():
-                    if f.IsFolder and f.Name.lower() == "music":
-                        return name, f.GetFolder
+                f = _subfolder(st.GetFolder, "Music", create=False)
             except Exception:  # noqa: BLE001
                 continue
+            if f is not None:
+                return name, f
+        try:  # none has Music yet: use the first (internal) storage
+            return name, _subfolder(storages[0].GetFolder, "Music", create=create) if create else storages[0].GetFolder
+        except Exception:  # noqa: BLE001
+            return name, None
     return None
 
 
@@ -168,7 +206,7 @@ def detect() -> list[Phone]:
     try:
         found = _mtp_music_folder()
         if found:
-            phones.append(Phone("android", found[0], via="mtp"))
+            phones.append(Phone("android", found[0], via="mtp" if found[1] is not None else "locked"))
     except Exception:  # noqa: BLE001
         pass
     if not any(p.kind == "android" for p in phones):
@@ -178,50 +216,83 @@ def detect() -> list[Phone]:
 
 
 # ---------------------------------------------------------------- Android
+def _copy_into(folder, src: Path) -> None:
+    """Copy one file into a Shell folder and wait until it's finished.
+
+    Uses IFileOperation (what Explorer uses). Folder.CopyHere is asynchronous
+    and silently drops the copy on phones when called from a worker thread.
+    """
+    import pythoncom
+    from win32com.shell import shell, shellcon
+
+    dest = shell.SHCreateItemFromParsingName(folder.Self.Path, None, shell.IID_IShellItem)
+    item = shell.SHCreateItemFromParsingName(str(src), None, shell.IID_IShellItem)
+    op = pythoncom.CoCreateInstance(shell.CLSID_FileOperation, None, pythoncom.CLSCTX_ALL,
+                                    shell.IID_IFileOperation)
+    op.SetOperationFlags(shellcon.FOF_NOCONFIRMATION | shellcon.FOF_SILENT
+                         | shellcon.FOF_NOERRORUI | shellcon.FOF_NOCONFIRMMKDIR)
+    op.CopyItem(item, dest)
+    op.PerformOperations()
+    if op.GetAnyOperationsAborted():
+        raise DeviceError("The copy was cancelled.")
+
+
+def _names(folder) -> set[str]:
+    try:
+        return {i.Name.lower() for i in folder.Items()}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 def _push_android_mtp(phone: Phone, files: list[Path], album: str | None, log: Log) -> int:
-    found = _mtp_music_folder(phone.name)
-    if not found:
-        raise DeviceError("Can't open the phone's Music folder. Unlock the phone and "
-                          "choose 'File transfer' in its USB notification.")
-    music = found[1]
-    target = music
+    found = _mtp_music_folder(phone.name, create=True)
+    if not found or found[1] is None:
+        raise DeviceError("Can't open the phone's storage. Unlock the phone and choose "
+                          "'File transfer' (MTP) in its USB notification, then try again.")
+    target = found[1]
     if album:
-        existing = {i.Name: i for i in music.Items()}
-        if album not in existing:
-            try:
-                music.NewFolder(album)
-                for _ in range(20):
-                    time.sleep(0.25)
-                    existing = {i.Name: i for i in music.Items()}
-                    if album in existing:
-                        break
-            except Exception:  # noqa: BLE001
-                pass
-        if album in existing:
-            target = existing[album].GetFolder
-    have = {i.Name.lower() for i in target.Items()}
-    sent = 0
+        sub = _subfolder(target, safe_folder_name(album), create=True)
+        if sub is None:
+            raise DeviceError(f"Couldn't create the folder '{album}' on the phone.")
+        target = sub
+    have = _names(target)
+    sent, failed = 0, []
     for f in files:
         if f.name.lower() in have or f.stem.lower() in have:
             continue
         log(f"Copying to {phone.name}: {f.name}")
-        target.CopyHere(str(f), 4 | 16 | 1024)  # no progress UI, yes-to-all, no error UI
-        # CopyHere returns before the copy ends; wait for the file to show up
-        deadline = time.time() + 120
-        while time.time() < deadline:
-            names = {i.Name.lower() for i in target.Items()}
+        try:
+            _copy_into(target, f)
+        except Exception as e:  # noqa: BLE001
+            failed.append(f"{f.name} ({e})")
+            continue
+        # check it really landed (MTP may list it a moment later)
+        for _ in range(20):
+            names = _names(target)
             if f.name.lower() in names or f.stem.lower() in names:
+                sent += 1
                 break
-            time.sleep(0.5)
-        sent += 1
+            time.sleep(0.25)
+        else:
+            failed.append(f.name)
+    if failed and not sent:
+        raise DeviceError("Nothing was copied to the phone. Keep it unlocked during the "
+                          "transfer. First error: " + failed[0])
+    if failed:
+        log(f"{len(failed)} songs didn't copy: " + ", ".join(failed[:3]))
     return sent
+
+
+def safe_folder_name(name: str) -> str:
+    bad = '<>:"/\\|?*'
+    return "".join("_" if c in bad or ord(c) < 32 else c for c in name).strip(" .") or "Music"
 
 
 def _push_android_adb(phone: Phone, files: list[Path], album: str | None, log: Log) -> int:
     adb = _find_adb()
     if not adb:
         raise DeviceError("adb not found")
-    dest = "/sdcard/Music" + (f"/{album}" if album else "")
+    dest = "/sdcard/Music" + (f"/{safe_folder_name(album)}" if album else "")
     subprocess.run([adb, "-s", phone.ref, "shell", "mkdir", "-p", dest],
                    capture_output=True, creationflags=_NO_WINDOW)
     sent = 0
@@ -251,6 +322,9 @@ def send(phone: Phone, files: list[Path], playlist: str | None, log: Log = print
             return iphone_sync.send_songs(files, playlist, log)
         except iphone_sync.SyncError as e:
             raise DeviceError(str(e)) from e
+    if phone.via == "locked":
+        raise DeviceError(f"{phone.name} is connected but its storage isn't open. Unlock the "
+                          "phone and choose 'File transfer' in its USB notification.")
     if phone.via == "adb":
         n = _push_android_adb(phone, files, playlist, log)
     else:
